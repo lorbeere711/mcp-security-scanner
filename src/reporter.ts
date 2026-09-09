@@ -1,8 +1,8 @@
 import type { Finding, ScanResult } from "./types.js";
 
-interface JsonReport extends ScanResult {
-  schemaVersion: string;
-}
+// JsonReport is ScanResult with the schemaVersion field (now part of ScanResult itself).
+// Kept as a named type for documentation clarity.
+type JsonReport = ScanResult;
 
 const severityWeight: Record<Finding["severity"], number> = {
   low: 1,
@@ -18,7 +18,7 @@ const riskPoints: Record<Finding["severity"], number> = {
   critical: 50
 };
 
-export type ReportFormat = "text" | "json" | "sarif";
+export type ReportFormat = "text" | "json" | "sarif" | "markdown";
 
 export function formatReport(result: ScanResult): string {
   const sorted = [...result.findings].sort(
@@ -53,6 +53,15 @@ export function formatReport(result: ScanResult): string {
     if (f.path) {
       lines.push(`   Path: ${f.path}`);
     }
+    if (f.source) {
+      lines.push(`   Source: ${f.source}`);
+    }
+    if (f.confidence) {
+      lines.push(`   Confidence: ${f.confidence}`);
+    }
+    if (f.evidence && f.evidence.length > 0) {
+      lines.push(`   Evidence: ${f.evidence.join(" | ")}`);
+    }
     lines.push("");
   });
 
@@ -78,11 +87,71 @@ export function riskBand(score: number): "LOW" | "MED" | "HIGH" {
 
 export function formatJsonReport(result: ScanResult): string {
   const report: JsonReport = {
-    schemaVersion: "1.0.0",
     ...result
   };
 
   return JSON.stringify(report, null, 2);
+}
+
+export function formatMarkdownReport(result: ScanResult): string {
+  const sorted = [...result.findings].sort(
+    (a, b) => severityWeight[b.severity] - severityWeight[a.severity]
+  );
+  const score = calculateRiskScore(sorted);
+  const level = riskBand(score);
+  const counts = severityCounts(sorted);
+
+  const lines = [
+    "# MCP Security Scan Report",
+    "",
+    `Target: \`${inlineCode(result.target)}\``,
+    `Scanned at: ${result.scannedAt}`,
+    `Risk score: **${score}/100 (${level})**`,
+    "",
+    "## Summary",
+    "",
+    "| Severity | Count |",
+    "| --- | ---: |",
+    `| critical | ${counts.critical} |`,
+    `| high | ${counts.high} |`,
+    `| medium | ${counts.medium} |`,
+    `| low | ${counts.low} |`,
+    ""
+  ];
+
+  if (sorted.length === 0) {
+    lines.push("No findings detected.");
+    return lines.join("\n");
+  }
+
+  lines.push(
+    "## Findings",
+    "",
+    "| Severity | ID | Finding | Description | Path | Recommendation | Source | Confidence | Evidence |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+  );
+
+  sorted.forEach((finding) => {
+    lines.push(
+      [
+        finding.severity,
+        finding.id,
+        finding.title,
+        finding.description,
+        finding.path ?? "-",
+        finding.recommendation,
+        finding.source ?? "-",
+        finding.confidence ?? "-",
+        finding.evidence?.length ? finding.evidence.join("; ") : "-"
+      ]
+        .map(markdownTableCell)
+        .join(" | ")
+        .replace(/^/, "| ")
+        .replace(/$/, " |")
+    );
+  });
+
+  return lines.join("\n");
 }
 
 export function formatSarifReport(result: ScanResult): string {
@@ -159,4 +228,22 @@ function buildRules(findings: Finding[]) {
       text: finding.recommendation
     }
   }));
+}
+
+function severityCounts(findings: Finding[]): Record<Finding["severity"], number> {
+  return findings.reduce(
+    (counts, finding) => ({
+      ...counts,
+      [finding.severity]: counts[finding.severity] + 1
+    }),
+    { low: 0, medium: 0, high: 0, critical: 0 }
+  );
+}
+
+function markdownTableCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+function inlineCode(value: string): string {
+  return value.replace(/`/g, "\\`");
 }

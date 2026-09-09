@@ -7,11 +7,25 @@ import path from "node:path";
 import yaml from "js-yaml";
 import {
   formatJsonReport,
+  formatMarkdownReport,
   formatReport,
   formatSarifReport,
   type ReportFormat
 } from "./reporter.js";
 import { scanMcpConfig } from "./index.js";
+import {
+  exitCodeForFindings,
+  parseFailOnThreshold,
+  type FailOnThreshold
+} from "./failOn.js";
+import {
+  DEFAULT_AI_ENDPOINT,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_AI_TIMEOUT_MS,
+  runAiReview
+} from "./ai/reviewer.js";
+import type { AiProviderName, AiReviewOptions } from "./ai/types.js";
 
 const program = new Command();
 const require = createRequire(import.meta.url);
@@ -32,20 +46,54 @@ function registerScanLikeCommand(name: string, description: string): void {
     .description(description)
     .argument("[configPath]", "Path to MCP config (JSON or YAML)")
     .option("-s, --server <package>", "NPM package name of an MCP server")
-    .option("-f, --format <format>", "Output format: text|json|sarif", "text")
+    .option("-f, --format <format>", "Output format: text|json|sarif|markdown", "text")
     .option("-o, --output <file>", "Write report to file")
+    .option(
+      "--fail-on <severity>",
+      "Fail with exit code 2 for findings at or above: critical|high|medium|low|none",
+      parseFailOnThreshold,
+      "high"
+    )
+    .option("--ai-review", "Run experimental local AI semantic review")
+    .option("--ai-provider <provider>", "AI provider: ollama|mock", DEFAULT_AI_PROVIDER)
+    .option("--ai-model <model>", "Local AI model name", DEFAULT_AI_MODEL)
+    .option("--ai-endpoint <url>", "Local AI provider endpoint", DEFAULT_AI_ENDPOINT)
+    .option("--ai-timeout-ms <ms>", "AI review timeout in milliseconds", String(DEFAULT_AI_TIMEOUT_MS))
     .action(
-      (
+      async (
         configPath: string | undefined,
         options: {
           server?: string;
           format: string;
           output?: string;
+          failOn: FailOnThreshold;
+          aiReview?: boolean;
+          aiProvider: string;
+          aiModel: string;
+          aiEndpoint: string;
+          aiTimeoutMs: string;
         }
       ) => {
         try {
           const input = loadTarget(configPath, options.server);
           const result = scanMcpConfig(input.target, input.config);
+
+          if (options.aiReview) {
+            try {
+              const findings = await runAiReview(
+                {
+                  target: input.target,
+                  config: input.config
+                },
+                parseAiReviewOptions(options)
+              );
+              result.findings.push(...findings);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              console.error(`Warning: AI review failed: ${message}`);
+            }
+          }
+
           const format = parseFormat(options.format);
           const output = renderByFormat(format, result);
 
@@ -57,10 +105,10 @@ function registerScanLikeCommand(name: string, description: string): void {
             console.log(output);
           }
 
-          const hasHighOrCritical = result.findings.some((f) =>
-            ["high", "critical"].includes(f.severity)
+          process.exitCode = exitCodeForFindings(
+            result.findings,
+            options.failOn
           );
-          process.exitCode = hasHighOrCritical ? 2 : 0;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           console.error(`Scan failed: ${message}`);
@@ -68,6 +116,30 @@ function registerScanLikeCommand(name: string, description: string): void {
         }
       }
     );
+}
+
+function parseAiReviewOptions(options: {
+  aiProvider: string;
+  aiModel: string;
+  aiEndpoint: string;
+  aiTimeoutMs: string;
+}): AiReviewOptions {
+  const timeoutMs = Number.parseInt(options.aiTimeoutMs, 10);
+
+  return {
+    provider: parseAiProvider(options.aiProvider),
+    model: options.aiModel,
+    endpoint: options.aiEndpoint,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_AI_TIMEOUT_MS
+  };
+}
+
+function parseAiProvider(input: string): AiProviderName {
+  if (input === "ollama" || input === "mock") {
+    return input;
+  }
+
+  throw new Error(`Unsupported AI provider: ${input}. Use ollama or mock.`);
 }
 
 function parseConfig(filePath: string, raw: string): unknown {
@@ -151,11 +223,11 @@ function loadEmbeddedConfig(packageDir: string): Record<string, unknown> {
 }
 
 function parseFormat(input: string): ReportFormat {
-  if (input === "text" || input === "json" || input === "sarif") {
+  if (input === "text" || input === "json" || input === "sarif" || input === "markdown") {
     return input;
   }
 
-  throw new Error(`Unsupported format: ${input}. Use text, json, or sarif.`);
+  throw new Error(`Unsupported format: ${input}. Use text, json, sarif, or markdown.`);
 }
 
 function renderByFormat(format: ReportFormat, result: ReturnType<typeof scanMcpConfig>): string {
@@ -165,6 +237,10 @@ function renderByFormat(format: ReportFormat, result: ReturnType<typeof scanMcpC
 
   if (format === "sarif") {
     return formatSarifReport(result);
+  }
+
+  if (format === "markdown") {
+    return formatMarkdownReport(result);
   }
 
   return formatReport(result);

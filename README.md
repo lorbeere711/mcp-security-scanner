@@ -21,6 +21,7 @@ Add it to CI:
   with:
     target: ./mcp.json
     format: sarif
+    fail-on: high
 ```
 
 ## Positioning
@@ -70,14 +71,88 @@ mcp-security-scanner scan ./mcp-server-config.yaml
 mcp-security-scanner scan --server @modelcontextprotocol/server-filesystem
 mcp-security-scanner audit ./mcp-server-config.json --format sarif
 mcp-security-scanner scan ./mcp-server-config.json --format json
+mcp-security-scanner scan ./mcp-server-config.json --format markdown
 mcp-security-scanner scan ./mcp-server-config.json --format sarif --output report.sarif
+mcp-security-scanner scan ./mcp-server-config.json --fail-on critical
+mcp-security-scanner scan ./mcp-server-config.json --fail-on none
+mcp-security-scanner scan ./mcp-server-config.json --ai-review
 ```
 
 Formats:
 
 - `text`: human-readable report (default)
-- `json`: machine-readable full scan result (`schemaVersion: "1.0.0"`)
+- `json`: machine-readable full scan result (see [JSON Schema](#json-schema))
+- `markdown`: paste-ready report for PR comments, issue notes, and audit summaries
 - `sarif`: SARIF 2.1.0 report for code scanning tools
+
+CI failure threshold:
+
+- `--fail-on critical`: fail only on critical findings
+- `--fail-on high`: fail on high or critical findings (default)
+- `--fail-on medium`: fail on medium, high, or critical findings
+- `--fail-on low`: fail on any finding
+- `--fail-on none`: report-only mode, never fail because of findings
+
+Experimental local AI review:
+
+- `--ai-review`: run optional semantic review with a local model
+- `--ai-provider ollama`: use Ollama at `http://localhost:11434`
+- `--ai-model qwen3:1.7b`: default local model
+
+AI review is local-first, opt-in, and never runs during default scans. The scanner does not bundle a model or require an API key; users run their own local Ollama model.
+
+```bash
+ollama serve
+ollama pull qwen3:1.7b
+mcp-security-scanner scan ./mcp-server-config.json --ai-review
+```
+
+For slower machines or CI smoke tests, use `qwen3:0.6b`. See [docs/AI_REVIEW.md](docs/AI_REVIEW.md).
+
+### JSON Schema
+
+The JSON report includes a `schemaVersion` field so consumers can validate compatibility.
+
+```json
+{
+  "schemaVersion": "1.0.0",
+  "target": "examples/insecure.json",
+  "scannedAt": "2026-06-13T00:00:00.000Z",
+  "findings": [
+    {
+      "id": "PERM-001",
+      "severity": "high",
+      "title": "Dangerous permission detected",
+      "description": "Permission shell can enable high-impact actions.",
+      "recommendation": "Apply least-privilege.",
+      "path": "permissions"
+    }
+  ]
+}
+```
+
+**Fields:**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `schemaVersion` | `string` | Semantic version of the report schema (e.g. `"1.0.0"`) |
+| `target` | `string` | Path or package name of the scanned MCP config |
+| `scannedAt` | `string` | ISO 8601 timestamp of the scan |
+| `findings` | `Finding[]` | Array of detected security findings |
+
+Each `Finding` object:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Unique finding identifier (e.g. `PERM-001`) |
+| `severity` | `"low" \| "medium" \| "high" \| "critical"` | Risk level |
+| `title` | `string` | Short description of the finding |
+| `description` | `string` | Detailed explanation |
+| `recommendation` | `string` | Actionable remediation text |
+| `path` | `string \| undefined` | Optional JSON path to the risky config key |
+| `source` | `"deterministic" \| "ai" \| undefined` | Finding source, present for AI findings |
+| `confidence` | `"low" \| "medium" \| "high" \| undefined` | Confidence level for AI findings |
+| `evidence` | `string[] \| undefined` | Evidence snippets for AI findings |
 
 Example output:
 
@@ -89,9 +164,9 @@ LOW   missing server metadata / license
 
 Exit codes:
 
-- `0`: no high or critical findings
+- `0`: no findings at or above the configured `--fail-on` threshold
 - `1`: scanner/runtime error
-- `2`: high or critical findings detected
+- `2`: findings detected at or above the configured `--fail-on` threshold
 
 ## Development
 
@@ -103,13 +178,76 @@ npm run build
 npm run pack:check
 ```
 
+## Adversarial Fixture Benchmarks
+
+This repository includes adversarial benchmark fixtures under [examples/fixtures/](examples/fixtures/) to make deterministic scanner behavior explicit.
+
+- Safe fixtures live in [examples/fixtures/safe/](examples/fixtures/safe/)
+- Unsafe fixtures live in [examples/fixtures/unsafe/](examples/fixtures/unsafe/)
+- Expected outcomes are tracked in [examples/fixtures/manifest.json](examples/fixtures/manifest.json)
+
+Each manifest entry includes:
+
+- `expectedFindingIds`: findings that must be present for the fixture
+- `mustMissFindingIds`: findings intentionally expected to be absent (known false negatives)
+- `notes`: rationale for why the fixture exists
+
+Run fixture benchmarks with:
+
+```bash
+npm run test
+```
+
+### Known Limitation: Natural-Language Exfiltration Intent
+
+The scanner is deterministic and keyword-driven in several rules. This means natural-language descriptions can imply risky behavior without matching current keyword patterns.
+
+Example: a tool description that says it will "share diagnostics with a configured service endpoint" may represent exfiltration intent but may not currently trigger `EXFIL-001`.
+
+This limitation is tracked explicitly in the adversarial fixture suite as a known false negative, so misses are visible and regression-tested instead of hidden.
+
+### Adding New Benchmark Fixtures
+
+1. Add the fixture JSON file to the appropriate folder under [examples/fixtures/](examples/fixtures/).
+2. Add or update the corresponding entry in [examples/fixtures/manifest.json](examples/fixtures/manifest.json).
+3. Keep fixture metadata focused on finding IDs (`expectedFindingIds` and `mustMissFindingIds`) to avoid brittle tests.
+4. Run `npm run test` and confirm behavior is explicit for both expected detections and known misses.
+
 ## GitHub Action
+
+Full pull request workflow:
+
+```yaml
+name: MCP Security Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  mcp-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lorbeere711/mcp-security-scanner@v0
+        with:
+          target: ./mcp.json
+          format: sarif
+          fail-on: high
+          comment-pr: true
+```
 
 ```yaml
 - uses: lorbeere711/mcp-security-scanner@v0
   with:
     target: ./mcp.json
     format: sarif
+    fail-on: high
 ```
 
 Or scan a server package:
@@ -119,6 +257,47 @@ Or scan a server package:
   with:
     server: @modelcontextprotocol/server-filesystem
     format: sarif
+    fail-on: critical
+```
+
+Post or update a PR summary comment:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: lorbeere711/mcp-security-scanner@v0
+    with:
+      target: ./mcp.json
+      format: sarif
+      fail-on: high
+      comment-pr: true
+```
+
+Upload SARIF to GitHub code scanning:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: lorbeere711/mcp-security-scanner@v0
+    with:
+      target: ./mcp.json
+      format: sarif
+      output: mcp-security.sarif
+      fail-on: high
+      comment-pr: true
+  - uses: github/codeql-action/upload-sarif@v3
+    if: always()
+    with:
+      sarif_file: mcp-security.sarif
 ```
 
 ## Publish Preparation
@@ -137,12 +316,9 @@ If checks pass, publish from a trusted environment with npm credentials configur
 - help wanted: improve SARIF mapping for GitHub code scanning UX
 - help wanted: add MCP server registry scanner support
 - research: map known MCP vulnerabilities to detector rules
+- published 20-server report: [docs/SECURITY_PATTERNS_REPORT.md](docs/SECURITY_PATTERNS_REPORT.md)
 
-See [docs/ISSUES.md](docs/ISSUES.md) for ready-to-open issue drafts.
-
-## Launch Kit
-
-Want to share the project or help it reach MCP builders? See [docs/LAUNCH.md](docs/LAUNCH.md) for post templates, launch channels, and the first content campaign.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for planned work and evaluation ideas.
 
 ## Roadmap
 
