@@ -13,7 +13,7 @@ import {
   formatSarifReport,
   type ReportFormat
 } from "./reporter.js";
-import { scanMcpConfig } from "./index.js";
+import { applySuppressions, scanMcpConfig } from "./index.js";
 import {
   exitCodeForFindings,
   parseFailOnThreshold,
@@ -129,6 +129,7 @@ function registerScanLikeCommand(name: string, description: string): void {
               }
             }
 
+            result.findings = applySuppressions(result.findings, input.config);
             results.push(result);
             if (options.discover) {
               console.error(`Scanned MCP config: ${input.target}`);
@@ -149,7 +150,9 @@ function registerScanLikeCommand(name: string, description: string): void {
           }
 
           process.exitCode = exitCodeForFindings(
-            results.flatMap((result) => result.findings),
+            results
+              .flatMap((result) => result.findings)
+              .filter((finding) => !finding.suppressed),
             options.failOn
           );
         } catch (error) {
