@@ -3,6 +3,7 @@ import { scanMetadata } from "./scanners/metadata.js";
 import { scanPermissions } from "./scanners/permissions.js";
 import { scanPromptInjection } from "./scanners/promptInjection.js";
 import { scanToolDescriptions } from "./scanners/toolDescriptions.js";
+import { applySuppressions } from "./suppressions.js";
 import type { Finding, ScanResult, Scanner, SourceDocument } from "./types.js";
 
 const scanners: Scanner[] = [
@@ -25,11 +26,12 @@ export function scanMcpConfig(
     typeof source === "string" ? [{ uri: target, text: source, config }] : (source ?? []);
   const locatedFindings =
     sources.length > 0 ? addSourceLocations(findings, sources) : findings;
+  const findingsWithSuppressions = applySuppressions(locatedFindings, config);
 
   return {
     schemaVersion: SCHEMA_VERSION,
     target,
-    findings: locatedFindings,
+    findings: findingsWithSuppressions,
     scannedAt: new Date().toISOString()
   };
 }
@@ -173,3 +175,5 @@ function positionAt(sourceText: string, index: number): { line: number; column: 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+export { applySuppressions };

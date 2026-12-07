@@ -116,5 +116,16 @@ function parseConfig(filePath: string, raw: string): unknown {
 }
 
 function sourceUri(filePath: string, cwd: string): string {
-  return path.relative(cwd, filePath).split(path.sep).join("/");
+  return path
+    .relative(safeRealpath(cwd), safeRealpath(filePath))
+    .split(path.sep)
+    .join("/");
+}
+
+function safeRealpath(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return targetPath;
+  }
 }
