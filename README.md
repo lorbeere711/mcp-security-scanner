@@ -74,6 +74,7 @@ npm run build
 ```bash
 mcp-security-scanner init
 mcp-security-scanner init --force
+mcp-security-scanner scan --discover
 mcp-security-scanner scan ./mcp-server-config.json
 mcp-security-scanner scan ./mcp-server-config.yaml
 mcp-security-scanner scan --server @modelcontextprotocol/server-filesystem
@@ -127,6 +128,23 @@ Formats:
 - `markdown`: paste-ready report for PR comments, issue notes, and audit summaries
 - `sarif`: SARIF 2.1.0 report for code scanning tools
 
+### Project-local MCP config discovery
+
+Run `mcp-security-scanner scan --discover` to scan supported MCP config files
+directly in the current project root:
+
+- `mcp.json`
+- `mcp.config.json`
+- `.mcp.json`
+
+Discovery checks only those three explicit paths. It does not recurse into
+subdirectories or crawl home, editor, or agent directories. Missing files are
+skipped without an error. Progress lines identify every discovered and
+successfully scanned file.
+
+For machine-readable discovery output, JSON is an array of scan reports and
+SARIF combines one run per config into a single SARIF log.
+
 CI failure threshold:
 
 - `--fail-on critical`: fail only on critical findings
@@ -134,6 +152,22 @@ CI failure threshold:
 - `--fail-on medium`: fail on medium, high, or critical findings
 - `--fail-on low`: fail on any finding
 - `--fail-on none`: report-only mode, never fail because of findings
+
+Suppress known findings by rule id and location in the scanned config:
+
+```json
+{
+  "suppressions": [
+    {
+      "ruleId": "PERM-001",
+      "target": "permissions",
+      "reason": "Local-only dev server with explicit approval"
+    }
+  ]
+}
+```
+
+Suppressed findings remain in JSON output with `suppressed: true`, but default text output and exit-code thresholds ignore them.
 
 Experimental local AI review:
 
@@ -195,6 +229,7 @@ Each `Finding` object:
 | `source` | `"deterministic" \| "ai" \| undefined` | Finding source, present for AI findings |
 | `confidence` | `"low" \| "medium" \| "high" \| undefined` | Confidence level for AI findings |
 | `evidence` | `string[] \| undefined` | Evidence snippets for AI findings |
+| `suppressed` | `boolean \| undefined` | Present as `true` when a finding matched a configured suppression |
 
 Example output:
 
