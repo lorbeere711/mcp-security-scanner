@@ -6,6 +6,21 @@ import { scanToolDescriptions } from "./scanners/toolDescriptions.js";
 import { applySuppressions } from "./suppressions.js";
 import type { ScanResult, Scanner } from "./types.js";
 
+export {
+  createDefaultScannerConfig,
+  initScannerConfig,
+  SCANNER_CONFIG_FILENAME,
+  SCANNER_CONFIG_SCHEMA_VERSION
+} from "./scannerConfig.js";
+export type {
+  InitScannerConfigOptions,
+  InitScannerConfigResult,
+  ScannerAiReviewConfig,
+  ScannerConfig,
+  ScannerOutputConfig,
+  ScannerSuppression
+} from "./scannerConfig.js";
+
 const scanners: Scanner[] = [
   scanPermissions,
   scanPromptInjection,
