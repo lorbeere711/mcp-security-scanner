@@ -51,6 +51,12 @@ export function scanMcpConfig(
   };
 }
 
+const WHOLE_CONFIG_SCANNERS: Partial<Record<string, Scanner>> = {
+  "PROMPT-001": scanPromptInjection,
+  "PROMPT-002": scanPromptInjection,
+  "EXFIL-001": scanDataExfiltration
+};
+
 function addSourceLocations(findings: Finding[], sources: SourceDocument[]): Finding[] {
   const sourceFindings = sources.map((source) => ({
     source,
@@ -58,23 +64,49 @@ function addSourceLocations(findings: Finding[], sources: SourceDocument[]): Fin
   }));
 
   return findings.map((finding) => {
-    const key = finding.path?.split(/[.[]/, 1)[0];
-    if (!key) {
-      return finding;
-    }
+    const matchingSources = sourceFindings.filter(({ findings: findingsFromSource }) =>
+      findingsFromSource.some((candidate) => sameFinding(candidate, finding))
+    );
 
-    for (const { source, findings: findingsFromSource } of sourceFindings) {
-      if (!findingsFromSource.some((candidate) => sameFinding(candidate, finding))) {
+    for (const { source } of matchingSources) {
+      const key = resolveTopLevelKey(finding, source.config);
+      if (!key) {
         continue;
       }
+
       const location = findTopLevelKeyLocation(source.text, key);
       if (location) {
         return { ...finding, uri: source.uri, ...location };
       }
     }
 
+    if (matchingSources.length === 1) {
+      return { ...finding, uri: matchingSources[0]!.source.uri };
+    }
+
     return finding;
   });
+}
+
+function resolveTopLevelKey(finding: Finding, config: unknown): string | undefined {
+  const wholeConfigScanner = WHOLE_CONFIG_SCANNERS[finding.id];
+  if (wholeConfigScanner) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      return undefined;
+    }
+
+    const matchingKeys = Object.entries(config as Record<string, unknown>)
+      .filter(([, value]) =>
+        wholeConfigScanner({ rawConfig: value }).some((candidate) =>
+          sameFinding(candidate, finding)
+        )
+      )
+      .map(([entryKey]) => entryKey);
+
+    return matchingKeys.length === 1 ? matchingKeys[0] : undefined;
+  }
+
+  return finding.path?.split(/[.[]/, 1)[0];
 }
 
 function runScanners(config: unknown): Finding[] {
@@ -106,6 +138,7 @@ function findJsonTopLevelKeyLocation(
   key: string
 ): { line: number; column: number } | undefined {
   let objectDepth = 0;
+  let lastMatch: { line: number; column: number } | undefined;
 
   for (let index = 0; index < sourceText.length; index += 1) {
     const character = sourceText[index];
@@ -153,11 +186,11 @@ function findJsonTopLevelKeyLocation(
       cursor += 1;
     }
     if (parsedKey === key && sourceText[cursor] === ":") {
-      return positionAt(sourceText, start);
+      lastMatch = positionAt(sourceText, start);
     }
   }
 
-  return undefined;
+  return lastMatch;
 }
 
 function findYamlTopLevelKeyLocation(
