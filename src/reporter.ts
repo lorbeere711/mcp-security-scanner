@@ -179,13 +179,16 @@ export function formatSarifReport(result: ScanResult): string {
             {
               physicalLocation: {
                 artifactLocation: {
-                  uri: result.target
+                  uri: finding.uri ?? result.target
                 },
-                region: {
-                  snippet: {
-                    text: finding.path ?? "root"
-                  }
-                }
+                ...(finding.uri && finding.line
+                  ? {
+                      region: {
+                        startLine: finding.line,
+                        startColumn: finding.column ?? 1
+                      }
+                    }
+                  : {})
               }
             }
           ]
