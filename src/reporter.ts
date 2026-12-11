@@ -175,23 +175,23 @@ export function formatSarifReport(result: ScanResult): string {
           message: {
             text: `${finding.title}: ${finding.description}`
           },
-          ...(finding.uri && finding.line
-            ? {
-                locations: [
-                  {
-                    physicalLocation: {
-                      artifactLocation: {
-                        uri: finding.uri
-                      },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: {
+                  uri: finding.uri ?? result.target
+                },
+                ...(finding.uri && finding.line
+                  ? {
                       region: {
                         startLine: finding.line,
                         startColumn: finding.column ?? 1
                       }
                     }
-                  }
-                ]
+                  : {})
               }
-            : {})
+            }
+          ]
         }))
       }
     ]

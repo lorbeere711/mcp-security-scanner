@@ -183,12 +183,23 @@ describe("reporters", () => {
     });
   });
 
-  it("omits sarif locations for findings without a precise source region", () => {
+  it("keeps file-level sarif location when a finding has no precise source region", () => {
     const parsed = JSON.parse(formatSarifReport(sampleResult)) as {
-      runs: Array<{ results: Array<{ locations?: unknown }> }>;
+      runs: Array<{
+        results: Array<{
+          locations?: Array<{
+            physicalLocation: {
+              artifactLocation: { uri: string };
+              region?: unknown;
+            };
+          }>;
+        }>;
+      }>;
     };
 
-    expect(parsed.runs[0]?.results[0]).not.toHaveProperty("locations");
+    const physicalLocation = parsed.runs[0]?.results[0]?.locations?.[0]?.physicalLocation;
+    expect(physicalLocation?.artifactLocation.uri).toBe("examples/insecure.json");
+    expect(physicalLocation).not.toHaveProperty("region");
   });
 
   it("renders markdown report with severity counts and AI metadata", () => {
